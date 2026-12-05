@@ -55,8 +55,6 @@
             <input id="login-password" type="password" required autocomplete="current-password" placeholder="Tu contraseña">
           </label>
           <button class="btn primary full" type="submit">Ingresar</button>
-          <!-- F24: Recuperar contraseña -->
-          <button id="show-reset-btn" class="btn-link" type="button">¿Olvidaste tu contraseña?</button>
         </form>
 
         <!-- Registro -->
@@ -78,18 +76,6 @@
           <button class="btn primary full" type="submit">Crear cuenta</button>
           <p class="hint">Por seguridad, la cuenta nueva tendrá el rol de paciente.</p>
         </form>
-
-        <!-- F24: Formulario de recuperación de contraseña -->
-        <form id="reset-form" class="form hidden">
-          <h2>Recuperar contraseña</h2>
-          <p class="muted">Te enviaremos un enlace a tu correo para restablecer tu clave.</p>
-          <label>
-            Correo registrado
-            <input id="reset-email" type="email" required autocomplete="email" placeholder="tu@correo.com">
-          </label>
-          <button class="btn primary full" type="submit">Enviar enlace de recuperación</button>
-          <button id="back-to-login-btn" class="btn-link" type="button">Volver a iniciar sesión</button>
-        </form>
       </div>
     </section>
 
@@ -109,7 +95,7 @@
         <div class="section-heading">
           <div>
             <h2>Reservar una cita</h2>
-            <p class="muted">Selecciona la especialidad, el médico y el horario disponible.</p>
+            <p class="muted">Selecciona la especialidad, el médico, la fecha y un horario disponible.</p>
           </div>
         </div>
 
@@ -130,18 +116,19 @@
             Fecha
             <input id="appointment-date" type="date" required>
           </label>
-          <label>
-            Hora
-            <select id="time-select" required>
-              <option value="">Selecciona hora</option>
-            </select>
-          </label>
+          <div class="wide">
+            <span class="field-label">Hora disponible</span>
+            <input type="hidden" id="time-select">
+            <div id="time-slots" class="time-slots">
+              <span class="hint">Selecciona médico y fecha para ver los horarios.</span>
+            </div>
+          </div>
           <label class="wide">
             Motivo de consulta
             <textarea id="reason" rows="2" maxlength="500" placeholder="Describe brevemente el motivo (opcional)"></textarea>
           </label>
           <div class="wide form-footer">
-            <span class="hint">Duración referencial: 30 minutos. Los horarios ocupados o bloqueados no aparecerán disponibles.</span>
+            <span class="hint">Duración referencial: 30 minutos. Los horarios tachados ya están reservados o bloqueados.</span>
             <button class="btn primary" type="submit">Confirmar cita</button>
           </div>
         </form>
@@ -235,7 +222,7 @@
         <div class="panel block-panel">
           <h3>Bloquear horario no disponible</h3>
           <p class="muted">Impide nuevas reservas en un día y horario específico para un médico.</p>
-          <form id="block-form" class="booking-grid compact">
+          <form id="block-form" class="booking-grid-4 compact">
             <label>
               Médico
               <select id="block-doctor" required></select>
@@ -259,7 +246,7 @@
           <div id="block-list" class="simple-list"></div>
         </div>
 
-        <!-- F14 y F15: Gestión de médicos y especialidades (con activar/desactivar) -->
+        <!-- F14 y F15: Gestión de médicos y especialidades -->
         <div class="admin-columns">
           <div class="panel">
             <h3>Administrar médicos</h3>
@@ -291,6 +278,25 @@
               <button class="btn primary" type="submit">Agregar especialidad</button>
             </form>
             <div id="service-list" class="simple-list"></div>
+          </div>
+        </div>
+
+        <!-- F23: Administrar usuarios y roles -->
+        <div class="panel block-panel">
+          <h3>Administrar usuarios y roles</h3>
+          <p class="muted">Asigna o modifica permisos de los usuarios registrados de forma segura.</p>
+          <div class="table-wrap compact">
+            <table>
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Correo</th>
+                  <th>Rol actual</th>
+                  <th>Cambiar rol</th>
+                </tr>
+              </thead>
+              <tbody id="admin-users"></tbody>
+            </table>
           </div>
         </div>
       </section>
@@ -328,12 +334,13 @@
           Nueva fecha
           <input id="reschedule-date" type="date" required>
         </label>
-        <label>
-          Nueva hora disponible
-          <select id="reschedule-time" required>
-            <option value="">Selecciona fecha primero</option>
-          </select>
-        </label>
+        <div>
+          <span class="field-label">Nueva hora disponible</span>
+          <input type="hidden" id="reschedule-time">
+          <div id="reschedule-slots" class="time-slots">
+            <span class="hint">Selecciona una fecha.</span>
+          </div>
+        </div>
         <div class="modal-footer">
           <button class="btn secondary" type="button" data-close-modal="reschedule-modal">Cancelar</button>
           <button class="btn primary" type="submit">Guardar cambio</button>

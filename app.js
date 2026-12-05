@@ -46,6 +46,7 @@ const state = {
   services: [],
   doctors: [],
   blockedSlots: [],
+  users: [],
   patientAppointments: [],
   adminAppointments: [],
   patientViewMode: "upcoming", // 'upcoming' | 'history'
@@ -134,6 +135,13 @@ const api = {
     return data;
   },
 
+  // F23: Obtener usuarios y roles (solo admin)
+  async getUsers() {
+    const { data, error } = await db.rpc("get_users_for_admin");
+    if (error) throw error;
+    return data;
+  },
+
   async getPatientAppointments() {
     const { data, error } = await db
       .from("appointments")
@@ -154,26 +162,19 @@ const api = {
     return data;
   },
 
+  // F06 / F08 / F29: Consulta global de horarios ocupados o bloqueados vía RPC segura
   async getUnavailableTimes(doctorId, date) {
-    const [apptRes, blockRes] = await Promise.all([
-      db.from("appointments")
-        .select("start_time")
-        .eq("doctor_id", doctorId)
-        .eq("appointment_date", date)
-        .neq("status", APPOINTMENT_STATUS.CANCELLED),
-      db.from("blocked_slots")
-        .select("start_time")
-        .eq("doctor_id", doctorId)
-        .eq("block_date", date),
-    ]);
-    if (apptRes.error) throw apptRes.error;
-    if (blockRes.error) throw blockRes.error;
+    const { data, error } = await db.rpc("get_unavailable_times", {
+      p_doctor_id: doctorId,
+      p_date: date,
+    });
+    if (error) throw error;
 
-    const occupied = new Set([
-      ...apptRes.data.map((x) => x.start_time.slice(0, 5)),
-      ...blockRes.data.map((x) => x.start_time.slice(0, 5)),
-    ]);
-    return occupied;
+    const map = new Map();
+    data.forEach((item) => {
+      map.set(item.start_time.slice(0, 5), item.slot_type);
+    });
+    return map;
   },
 };
 
@@ -187,7 +188,6 @@ const ui = {
     });
     $("login-form").classList.toggle("hidden", mode !== "login");
     $("register-form").classList.toggle("hidden", mode !== "register");
-    $("reset-form").classList.toggle("hidden", mode !== "reset");
   },
 
   renderSignedOut() {
@@ -211,7 +211,7 @@ const ui = {
 
     $("welcome-title").textContent = `Hola, ${firstName}`;
     $("welcome-subtitle").textContent = isAdmin
-      ? "Administra la agenda, reportes y recursos de la clínica."
+      ? "Administra la agenda, usuarios, reportes y recursos de la clínica."
       : "Desde aquí puedes reservar, reprogramar y consultar tus citas.";
     $("role-chip").textContent = isAdmin ? "Administrador" : "Paciente";
 
@@ -223,7 +223,6 @@ const ui = {
     const activeServices = state.services.filter((s) => s.active);
     const activeDoctors = state.doctors.filter((d) => d.active);
 
-    // Selects para paciente y formularios
     const activeServiceOpts = activeServices
       .map((s) => `<option value="${s.id}">${escapeHtml(s.name)}</option>`)
       .join("");
@@ -280,6 +279,34 @@ const ui = {
           </div>
         `)
         .join("") || "<small>No hay horarios bloqueados próximamente.</small>";
+  },
+
+  // F23: Renderizar tabla de usuarios y roles
+  renderUsers() {
+    if (!state.users.length) {
+      $("admin-users").innerHTML = '<tr><td colspan="4">No hay usuarios registrados.</td></tr>';
+      return;
+    }
+
+    $("admin-users").innerHTML = state.users
+      .map((u) => {
+        const isSelf = u.id === state.user.id;
+        const roleLabel = u.role === ROLES.ADMIN ? "Administrador" : "Paciente";
+        return `
+          <tr>
+            <td><strong>${escapeHtml(u.full_name)}</strong>${isSelf ? ' <small class="muted">(Tú)</small>' : ""}</td>
+            <td>${escapeHtml(u.email || "—")}</td>
+            <td><span class="chip">${roleLabel}</span></td>
+            <td>
+              <select data-user-role="${u.id}" aria-label="Cambiar rol" ${isSelf ? "disabled" : ""}>
+                <option value="patient" ${u.role === ROLES.PATIENT ? "selected" : ""}>Paciente</option>
+                <option value="admin" ${u.role === ROLES.ADMIN ? "selected" : ""}>Administrador</option>
+              </select>
+            </td>
+          </tr>
+        `;
+      })
+      .join("");
   },
 
   // F11, F12, F13, F27: Render de citas del paciente con filtros e historial
@@ -403,14 +430,17 @@ async function refreshViews() {
     ui.renderReferenceData();
 
     if (state.profile.role === ROLES.ADMIN) {
-      const [appointments, blocked] = await Promise.all([
+      const [appointments, blocked, users] = await Promise.all([
         api.getAdminAppointments(),
         api.getBlockedSlots(),
+        api.getUsers(),
       ]);
       state.adminAppointments = appointments;
       state.blockedSlots = blocked;
+      state.users = users;
       ui.renderAdminAppointments();
       ui.renderBlockedSlots();
+      ui.renderUsers();
     } else {
       state.patientAppointments = await api.getPatientAppointments();
       ui.renderPatientAppointments();
@@ -431,25 +461,50 @@ async function handleSession(user) {
   }
 }
 
-async function populateAvailableTimes(doctorId, date, selectEl) {
-  selectEl.innerHTML = '<option value="">Selecciona hora</option>';
-  if (!doctorId || !date) return;
+/**
+ * Renderiza la cuadrícula de horarios:
+ * - Disponibles: botones seleccionables.
+ * - Reservados / Bloqueados: botones tachados y deshabilitados.
+ */
+async function populateTimeSlots(doctorId, date, containerEl, hiddenInputEl) {
+  hiddenInputEl.value = "";
+  if (!doctorId || !date) {
+    containerEl.innerHTML = '<span class="hint">Selecciona médico y fecha para ver los horarios.</span>';
+    return;
+  }
+
+  containerEl.innerHTML = '<span class="hint">Consultando disponibilidad...</span>';
 
   try {
-    const occupied = await api.getUnavailableTimes(doctorId, date);
-    const available = AVAILABLE_TIMES.filter((t) => !occupied.has(t));
+    const unavailableMap = await api.getUnavailableTimes(doctorId, date);
 
-    if (!available.length) {
-      selectEl.innerHTML = '<option value="">No hay horarios disponibles</option>';
-      return;
-    }
-
-    selectEl.innerHTML =
-      '<option value="">Selecciona hora</option>' +
-      available.map((t) => `<option value="${t}">${t}</option>`).join("");
+    containerEl.innerHTML = AVAILABLE_TIMES.map((time) => {
+      const reasonType = unavailableMap.get(time);
+      if (reasonType) {
+        const isBlocked = reasonType === "blocked";
+        const tooltip = isBlocked ? "Horario bloqueado por la clínica" : "Horario ya reservado";
+        return `
+          <button type="button" class="time-slot occupied ${isBlocked ? "blocked" : ""}" disabled title="${tooltip}">
+            ${time}
+          </button>
+        `;
+      }
+      return `<button type="button" class="time-slot" data-time="${time}">${time}</button>`;
+    }).join("");
   } catch (error) {
+    containerEl.innerHTML = '<span class="hint">Error al cargar horarios.</span>';
     showToast(error.message, true);
   }
+}
+
+function bindTimeSlotSelector(containerEl, hiddenInputEl) {
+  containerEl.addEventListener("click", (e) => {
+    const btn = e.target.closest(".time-slot:not(:disabled)");
+    if (!btn) return;
+    containerEl.querySelectorAll(".time-slot.selected").forEach((el) => el.classList.remove("selected"));
+    btn.classList.add("selected");
+    hiddenInputEl.value = btn.dataset.time;
+  });
 }
 
 // F22: Exportar reporte filtrado a CSV
@@ -479,7 +534,6 @@ function exportAdminReportCSV() {
     ),
   ];
 
-  // BOM \uFEFF para que Excel reconozca tildes y ñ correctamente
   const blob = new Blob(["\uFEFF" + csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -502,12 +556,14 @@ function bindEvents() {
     '<option value="">Selecciona hora</option>' +
     AVAILABLE_TIMES.map((t) => `<option value="${t}">${t}</option>`).join("");
 
-  // Tabs de login / registro / recuperar contraseña (F24)
+  // Delegación para cuadrículas de horarios (Reserva y Reprogramación)
+  bindTimeSlotSelector($("time-slots"), $("time-select"));
+  bindTimeSlotSelector($("reschedule-slots"), $("reschedule-time"));
+
+  // Tabs de login / registro
   document.querySelectorAll(".tab").forEach((btn) => {
     btn.addEventListener("click", () => ui.showAuthForm(btn.dataset.tab));
   });
-  $("show-reset-btn").addEventListener("click", () => ui.showAuthForm("reset"));
-  $("back-to-login-btn").addEventListener("click", () => ui.showAuthForm("login"));
 
   // Cerrar modales
   document.querySelectorAll("[data-close-modal]").forEach((btn) => {
@@ -555,21 +611,6 @@ function bindEvents() {
     });
   });
 
-  // F24: Recuperar contraseña
-  $("reset-form").addEventListener("submit", (e) => {
-    e.preventDefault();
-    if (!db) return;
-    withSubmitLock(e.target, async () => {
-      const { error } = await db.auth.resetPasswordForEmail($("reset-email").value.trim(), {
-        redirectTo: window.location.origin,
-      });
-      if (error) return showToast(error.message, true);
-      showToast("Se envió un enlace de recuperación a tu correo.");
-      e.target.reset();
-      ui.showAuthForm("login");
-    });
-  });
-
   // Reserva de cita
   $("service-select").addEventListener("change", () => {
     const serviceId = $("service-select").value;
@@ -579,36 +620,43 @@ function bindEvents() {
     doctorSelect.innerHTML =
       '<option value="">Selecciona médico</option>' +
       filteredDoctors.map((d) => `<option value="${d.id}">${escapeHtml(d.full_name)}</option>`).join("");
-    populateAvailableTimes("", "", $("time-select"));
+    populateTimeSlots("", "", $("time-slots"), $("time-select"));
   });
 
   $("appointment-date").addEventListener("change", () => {
-    populateAvailableTimes($("doctor-select").value, $("appointment-date").value, $("time-select"));
+    populateTimeSlots($("doctor-select").value, $("appointment-date").value, $("time-slots"), $("time-select"));
   });
   $("doctor-select").addEventListener("change", () => {
-    populateAvailableTimes($("doctor-select").value, $("appointment-date").value, $("time-select"));
+    populateTimeSlots($("doctor-select").value, $("appointment-date").value, $("time-slots"), $("time-select"));
   });
 
   $("booking-form").addEventListener("submit", (e) => {
     e.preventDefault();
+    const selectedTime = $("time-select").value;
+    if (!selectedTime) {
+      showToast("Selecciona un horario disponible antes de confirmar.", true);
+      return;
+    }
+
     withSubmitLock(e.target, async () => {
       const payload = {
         p_doctor_id: $("doctor-select").value,
         p_service_id: $("service-select").value,
         p_date: $("appointment-date").value,
-        p_start_time: `${$("time-select").value}:00`,
+        p_start_time: `${selectedTime}:00`,
         p_reason: $("reason").value.trim(),
       };
       const { error } = await db.rpc("book_appointment", payload);
       if (error) {
         showToast(error.message, true);
-        await populateAvailableTimes($("doctor-select").value, $("appointment-date").value, $("time-select"));
+        await populateTimeSlots($("doctor-select").value, $("appointment-date").value, $("time-slots"), $("time-select"));
         return;
       }
       showToast("¡Cita reservada correctamente!");
       e.target.reset();
       $("doctor-select").disabled = true;
       $("doctor-select").innerHTML = '<option value="">Primero selecciona especialidad</option>';
+      populateTimeSlots("", "", $("time-slots"), $("time-select"));
       await refreshViews();
     });
   });
@@ -656,7 +704,7 @@ function bindEvents() {
       $("reschedule-doctor-id").value = appt.doctor_id;
       $("reschedule-info").textContent = `${appt.doctors?.full_name || "Médico"} — Actual: ${formatDate(appt.appointment_date)} a las ${appt.start_time.slice(0, 5)}`;
       $("reschedule-date").value = appt.appointment_date;
-      await populateAvailableTimes(appt.doctor_id, appt.appointment_date, $("reschedule-time"));
+      await populateTimeSlots(appt.doctor_id, appt.appointment_date, $("reschedule-slots"), $("reschedule-time"));
       openModal("reschedule-modal");
       return;
     }
@@ -673,16 +721,22 @@ function bindEvents() {
 
   // F11: Guardar reprogramación
   $("reschedule-date").addEventListener("change", () => {
-    populateAvailableTimes($("reschedule-doctor-id").value, $("reschedule-date").value, $("reschedule-time"));
+    populateTimeSlots($("reschedule-doctor-id").value, $("reschedule-date").value, $("reschedule-slots"), $("reschedule-time"));
   });
 
   $("reschedule-form").addEventListener("submit", (e) => {
     e.preventDefault();
+    const newTime = $("reschedule-time").value;
+    if (!newTime) {
+      showToast("Selecciona una nueva hora disponible.", true);
+      return;
+    }
+
     withSubmitLock(e.target, async () => {
       const { error } = await db.rpc("reschedule_my_appointment", {
         p_appointment_id: $("reschedule-id").value,
         p_new_date: $("reschedule-date").value,
-        p_new_time: `${$("reschedule-time").value}:00`,
+        p_new_time: `${newTime}:00`,
       });
       if (error) return showToast(error.message, true);
       showToast("Cita reprogramada con éxito.");
@@ -809,6 +863,30 @@ function bindEvents() {
     const { error } = await db.from("services").update({ active: newActive }).eq("id", btn.dataset.toggleService);
     if (error) return showToast(error.message, true);
     showToast(newActive ? "Especialidad activada." : "Especialidad desactivada.");
+    await refreshViews();
+  });
+
+  // F23: Administrar usuarios y roles
+  $("admin-users").addEventListener("change", async (e) => {
+    const select = e.target.closest("[data-user-role]");
+    if (!select) return;
+
+    const roleText = select.value === ROLES.ADMIN ? "Administrador" : "Paciente";
+    if (!confirm(`¿Seguro que deseas cambiar el rol de este usuario a ${roleText}?`)) {
+      ui.renderUsers();
+      return;
+    }
+
+    const { error } = await db.rpc("admin_update_user_role", {
+      p_user_id: select.dataset.userRole,
+      p_new_role: select.value,
+    });
+
+    if (error) {
+      showToast(error.message, true);
+    } else {
+      showToast("Rol de usuario actualizado.");
+    }
     await refreshViews();
   });
 
