@@ -31,7 +31,7 @@
         <p>Reserva, reprograma y administra tus citas médicas de forma sencilla y segura.</p>
         <div class="hero-points">
           <span>✓ Reserva en línea</span>
-          <span>✓ Reprogramación rápida</span>
+          <span>✓ Agenda médica</span>
           <span>✓ Historial seguro</span>
         </div>
       </div>
@@ -42,10 +42,17 @@
           <button class="tab" type="button" data-tab="register">Crear cuenta</button>
         </div>
 
-        <!-- Login -->
+        <!-- Login con selector de rol (Paciente / Médico) -->
         <form id="login-form" class="form">
           <h2>Bienvenido</h2>
-          <p class="muted">Ingresa con tu correo y contraseña.</p>
+          <p class="muted">Selecciona tu perfil e ingresa tus credenciales.</p>
+
+          <div class="role-selector" id="login-role-selector">
+            <button type="button" class="role-opt active" data-login-role="patient">Paciente</button>
+            <button type="button" class="role-opt" data-login-role="doctor">Médico</button>
+          </div>
+          <input type="hidden" id="login-role" value="patient">
+
           <label>
             Correo electrónico
             <input id="login-email" type="email" required autocomplete="email" placeholder="tu@correo.com">
@@ -55,6 +62,7 @@
             <input id="login-password" type="password" required autocomplete="current-password" placeholder="Tu contraseña">
           </label>
           <button class="btn primary full" type="submit">Ingresar</button>
+          <p class="hint">Los administradores acceden automáticamente con su correo y contraseña.</p>
         </form>
 
         <!-- Registro -->
@@ -133,7 +141,6 @@
           </div>
         </form>
 
-        <!-- F13 y F27: Mis citas (Próximas / Historial) + Filtros -->
         <div class="section-heading">
           <div>
             <h2>Mis citas</h2>
@@ -162,11 +169,57 @@
         <div id="my-appointments" class="appointment-list"></div>
       </section>
 
+      <!-- PANEL DEL MÉDICO (F17 y F20) -->
+      <section id="doctor-view" class="hidden">
+        <div id="doctor-unlinked-notice" class="notice hidden">
+          <h2>Cuenta pendiente de vinculación</h2>
+          <p>Tu cuenta tiene el rol de Médico, pero aún no está asociada a un profesional en la clínica. Pide al administrador que la vincule en la sección <b>Administrar usuarios y roles</b>.</p>
+        </div>
+
+        <div class="stats-grid" id="doctor-stats"></div>
+
+        <div class="section-heading">
+          <div>
+            <h2>Mi agenda médica</h2>
+            <p class="muted">Consulta tus citas agendadas y marca cuando hayas atendido al paciente.</p>
+          </div>
+          <button id="refresh-doctor" class="btn secondary" type="button">Actualizar</button>
+        </div>
+
+        <div class="toolbar">
+          <div class="filter-group">
+            <input id="doctor-filter-date" type="date" aria-label="Filtrar agenda por fecha">
+            <select id="doctor-filter-status" aria-label="Filtrar agenda por estado">
+              <option value="">Todos los estados</option>
+              <option value="confirmed">Pendiente / Confirmada</option>
+              <option value="completed">Atendida</option>
+              <option value="cancelled">Cancelada</option>
+            </select>
+            <button id="doctor-today-btn" class="btn secondary sm" type="button">Solo hoy</button>
+            <button id="doctor-clear-filters" class="btn secondary sm" type="button">Ver todas</button>
+          </div>
+        </div>
+
+        <div class="panel table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fecha y hora</th>
+                <th>Paciente</th>
+                <th>Motivo de consulta</th>
+                <th>Estado</th>
+                <th>Atención</th>
+              </tr>
+            </thead>
+            <tbody id="doctor-appointments"></tbody>
+          </table>
+        </div>
+      </section>
+
       <!-- PANEL DEL ADMINISTRADOR -->
       <section id="admin-view" class="hidden">
         <div class="stats-grid" id="admin-stats"></div>
 
-        <!-- F13, F21 y F22: Agenda, Reporte por periodo y Exportar CSV -->
         <div class="section-heading">
           <div>
             <h2>Agenda y reporte de citas</h2>
@@ -218,7 +271,6 @@
           </table>
         </div>
 
-        <!-- F29: Bloquear horarios no disponibles -->
         <div class="panel block-panel">
           <h3>Bloquear horario no disponible</h3>
           <p class="muted">Impide nuevas reservas en un día y horario específico para un médico.</p>
@@ -246,7 +298,6 @@
           <div id="block-list" class="simple-list"></div>
         </div>
 
-        <!-- F14 y F15: Gestión de médicos y especialidades -->
         <div class="admin-columns">
           <div class="panel">
             <h3>Administrar médicos</h3>
@@ -281,10 +332,10 @@
           </div>
         </div>
 
-        <!-- F23: Administrar usuarios y roles -->
+        <!-- F23: Administrar usuarios, roles y vinculación médica -->
         <div class="panel block-panel">
           <h3>Administrar usuarios y roles</h3>
-          <p class="muted">Asigna o modifica permisos de los usuarios registrados de forma segura.</p>
+          <p class="muted">Asigna permisos de Paciente, Médico o Administrador y vincula las cuentas médicas.</p>
           <div class="table-wrap compact">
             <table>
               <thead>
@@ -293,6 +344,7 @@
                   <th>Correo</th>
                   <th>Rol actual</th>
                   <th>Cambiar rol</th>
+                  <th>Médico vinculado</th>
                 </tr>
               </thead>
               <tbody id="admin-users"></tbody>
